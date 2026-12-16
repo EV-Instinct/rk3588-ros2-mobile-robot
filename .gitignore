@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.env*
+*.db*
+*.pt
+*.log
+.runtime/
+.pytest_cache/
+data/
+weights/
+outputs/
+node_modules/
+build/
+install/
+log/
+.DS_Store
