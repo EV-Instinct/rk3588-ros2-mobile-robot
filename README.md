@@ -2,49 +2,53 @@
 
 # RK3588 双系统移动机器人
 
-[静态建图排障记录](docs/slam.md) · [激光预处理](src/laser_scan_cleaner_cpp.cpp) · [里程计融合](src/instinct_odom_fusion_cpp.cpp) · [配套控制台](https://github.com/EV-Instinct/instinct-robotics-console)
+[![Foxy offline checks](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml/badge.svg)](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml)　[English](README_EN.md) · [建图排障](docs/slam.md) · [实验数据](docs/bench.md) · [系统集成](docs/integration.md) · [上位机](https://github.com/EV-Instinct/instinct-robotics-console)
 
-雷达持续出帧，建图节点却在注册传感器后退出。修复搜索网格后，进程存活了，地图仍然没有出现。第二次排查沿着激光帧、时间戳和 TF 缓存追踪，最终在静止实车上恢复了地图输出。
+激光雷达约每秒发出 10 帧扫描，建图进程却在注册传感器后退出。第一次修正搜索网格后，进程恢复运行，地图仍未出现。第二轮检查扫描时间和 TF 覆盖范围，才在静止实车上看到了地图。
 
-## 系统分工
+![V3.1 静态建图界面](assets/mapping.png)
 
-```mermaid
-flowchart LR
-  subgraph RK3588
-    RT["CPU 6–7 · RT-Thread<br/>电机驱动与编码器"] <-->|"micro-ROS · UDP / ivshmem"| OS["CPU 0–5 · Ubuntu 20.04<br/>ROS 2 Foxy"]
-  end
-  L["激光雷达"] --> SC["扫描清洗与运动补偿"]
-  I["IMU"] --> SC
-  I --> F["里程计融合"]
-  OS -->|"/odom"| F
-  F -->|TF| S["SLAM Toolbox"]
-  SC -->|"/scan_filtered"| S
-  S --> M["/map"]
-```
+*2026 年 12 月实车联调截图。橙色为局部环境边界，灰色区域尚未观测。图中机器人处于软件急停锁定状态。*
 
-在厂商虚拟化平台上做系统集成，重点处理双系统通信、传感器接入、C++ 扫描预处理和建图联调。Linux 应用层与底盘接口版本不同，联调时统一使用 Domain 0，并按底盘 v1.0.0 接口确认通信参数。底盘实时任务与 Linux 节点运行在同一颗 RK3588 上。
+## 三条可以复核的技术线索
 
-## 静态复测 · 2026-11-28
-
-| 观察项 | 排查前 | 修复后 |
+| 问题 | 处理 | 证据 |
 |---|---|---|
-| 首帧 | Mapper 异常退出 | 能持续处理扫描 |
-| 消息过滤器丢弃日志 | 10 秒内 1,254 条 | 复测窗口内 0 条 |
-| 地图 | 未产出 | 约 0.7 Hz，288 × 248，0.03 m/格 |
+| 首帧异常，节点恢复后仍无图 | 检查 Karto 网格奇偶性、扫描时间与 TF 覆盖范围 | [历史静态复测](docs/slam.md)中地图恢复到约 0.7 Hz |
+| 同一帧的采样跨度与扫描周期不同 | 使用逐束时间，显式指定首束或末束时间基准 | [C++ 时间模型](include/instinct/timing.hpp) · [扫描清洗](src/laser_scan_cleaner_cpp.cpp) |
+| 原始里程计缺失，融合话题仍在更新 | 将雷达位姿与 IMU 航向按时间配对，独立发布来源与过期状态 | [配对算法](include/instinct/pairing.hpp) · [ROS 节点](src/instinct_odom_fusion_cpp.cpp) |
 
-日志行数不能直接换算为物理激光帧数。该次实验没有覆盖移动建图精度、闭环质量和自主导航成功率。
+**项目分工**　厂商平台提供 RK3588 虚拟化环境和 RT-Thread 底盘固件。我的工作覆盖双系统接口适配、传感器和 TF 联调、C++ 数据处理、建图排障及地图管理。公开包 v0.2 提供独立的离线验证环境，历史车端与本包的实现差异见[版本对照](docs/integration.md)。
 
-## 离线检查
+## 复现实验
 
-在仓库根目录运行 `python -m unittest discover -s tests -v`。只需 Python 3，可检查[配置](config/instinct_slam_toolbox.yaml)中的两个搜索窗口，以及旧参数的失败条件。
+在克隆后的仓库根目录运行下列命令。首次运行需要下载官方镜像。容器运行时没有外部网络，源码只读挂载，不依赖底盘、雷达、模型或私有配置。
 
-如需编译，将本仓库放在独立 ROS 2 工作空间的 `src` 下。在已安装依赖的车端开发环境中，从该工作空间根目录执行以下命令。仅构建，不启动节点。
+Linux / macOS
 
 ```bash
-source /opt/ros/foxy/setup.bash
-source `/Desktop/rock_ws/ros_ws/install/setup.bash
-export ROS_DOMAIN_ID=0
-colcon build --packages-select instinct_mapping
+docker run --rm --network none -v "$PWD:/source:ro" --entrypoint bash ros:foxy-ros-base-focal /source/tools/verify.sh
 ```
 
-公开包汇集不同实验阶段的两个节点与一份配置，未包含厂商固件、完整部署服务或实车凭据。独立打包后的 C++ 构建及上车运行尚待验证。融合节点实验版使用协方差槽传递来源标记，且支持指令回退。接入其他定位系统前应将标记移至单独消息，不能把估计速度当作编码器反馈。
+Windows PowerShell
+
+```powershell
+docker run --rm --network none --mount "type=bind,source=$PWD,target=/source,readonly" --entrypoint bash ros:foxy-ros-base-focal /source/tools/verify.sh
+```
+
+[验证脚本](tools/verify.sh)构建两个 C++17 节点，执行 43 项断言、合成轨迹实验和 6 项 Python 测试，再通过 [ROS 2 Launch](launch/replay.launch.py) 启动节点并交换合成消息。末行应包含 `PASS: scan timing, filtering, pairing, diagnostic source and expiry`。
+
+只有 Python 时，可运行 `python -m unittest discover -s tests -v` 检查网格、录包统计和地图文件。
+
+## 一段有已知真值的轨迹
+
+![合成圆周轨迹位置误差](assets/trajectory.svg)
+
+20 秒内输入 2001 个 IMU 姿态与 201 个雷达位姿。第一对确定原点，随后输出 200 次估计。给雷达航向加入每秒 0.002 rad 偏差，保留理想位置和 IMU 航向，峰值位置误差为 27.93 mm。这个数值描述合成扰动下的算法行为，不能代替实车精度。[实验假设、源代码和 CSV](docs/bench.md)
+
+## 接口边界
+
+- `/bench/scan` + `/bench/imu` → `/bench/scan_filtered`
+- `/bench/odom_lidar` + `/bench/imu` → `/bench/estimate` + `/bench/diagnostics`
+
+雷达里程计位姿由测试程序提供。没有启动 RF2O、SLAM Toolbox 或导航栈，不发送运动指令，不发布车端 TF。仓库保留[历史建图配置](config/instinct_slam_toolbox.yaml)供复核。[第三方组件](THIRD_PARTY.md) · [版本记录](CHANGELOG.md)

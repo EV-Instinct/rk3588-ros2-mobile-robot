@@ -1,29 +1,4 @@
-# ============================================================================
-# instinct_project_space - ROS 2 Foxy SLAM Toolbox 配置
-# ============================================================================
-# 【Step 1 修复】Mapper FATAL ERROR - unable to get pointer in probability search
-#
-# 根因（源码级，slam_toolbox 2.4.1 lib/karto_sdk/src/Mapper.cpp ScanMatcher::Create）：
-#     searchSpaceSideSize = round(searchSize / resolution) + 1
-#     gridSize            = searchSpaceSideSize + 2 * ceil(rangeThreshold / resolution)
-#     assert(gridSize % 2 == 1);          // 要求 gridSize 为奇数
-#     assert(DoubleEqual(round(searchSize/resolution), searchSize/resolution));
-#
-#   因为 2*pointReadingMargin 恒为偶数，所以 searchSpaceSideSize 必须为奇数，
-#   即 (dimension / resolution) 必须为【偶数】，这样 +1 之后才是奇数。
-#
-#   原配置：0.45 / 0.01 = 45（奇数）→ 45+1 = 46（偶数）→ 违反断言
-#           Release 构建下 assert 被 NDEBUG 关闭，继续执行时
-#           WorldToGrid 的中心偏移取整错半格，导致候选点落到概率网格之外
-#           → GetDataPointer 越界 → catch(...) 包装成该 FATAL 错误
-#   回环配置：8.0 / 0.03 = 266.67（非整数）→ round 267（奇数）→ 268（偶数）→ 同样违反
-#
-#   修复：0.50 / 0.01 = 50（偶数）→ 51（奇数）✓
-#         8.0 / 0.05 = 160（偶数）→ 161（奇数）✓
-#
-# 注意：与地图输出分辨率 resolution: 0.03 无关，那是 OccupancyGrid 的栅格尺寸，
-#       ScanMatcher 用的是 correlation_search_space_resolution（0.01）。
-# ============================================================================
+# Historical static SLAM configuration. See docs/slam.md for grid constraints.
 slam_toolbox:
   ros__parameters:
     solver_plugin: solver_plugins::CeresSolver

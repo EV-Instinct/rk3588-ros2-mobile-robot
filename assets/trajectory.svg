@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280">
+<rect width="960" height="280" rx="14" fill="#0c2237"/><g font-family="Arial,sans-serif" fill="#c9ddec" font-size="15">
+<text x="56" y="36" font-size="21" fill="white">Position error (mm)</text><text x="904" text-anchor="end" y="35" fill="#53dfc7">SYNTHETIC   /   10 Hz poses + 100 Hz IMU</text>
+<path d="M70 220 H900" stroke="#28455d"/><text x="33" y="225">0</text>
+<path d="M70 180 H900" stroke="#28455d"/><text x="33" y="185">10</text>
+<path d="M70 140 H900" stroke="#28455d"/><text x="33" y="145">20</text>
+<path d="M70 100 H900" stroke="#28455d"/><text x="33" y="105">30</text>
+<path d="M70 60 H900" stroke="#28455d"/><text x="33" y="65">40</text>
+<text x="70" y="253" text-anchor="middle">0 s</text>
+<text x="275" y="253" text-anchor="middle">5 s</text>
+<text x="480" y="253" text-anchor="middle">10 s</text>
+<text x="685" y="253" text-anchor="middle">15 s</text>
+<text x="890" y="253" text-anchor="middle">20 s</text>
+<polyline points="70,220 111,218.57 152,214.15 193,207.25 234,198.68 275,189.47 316,180.67 357,173.25 398,167.93 439,164.97 480,164.01 521,163.93 562,162.92 603,159.16 644,152.00 685,142.32 726,131.84 767,122.27 808,114.87 849,110.25 890,108.26" fill="none" stroke="#53dfc7" stroke-width="3"/>
+<circle cx="111" cy="218.57" r="4" fill="#53dfc7"/>
+<circle cx="152" cy="214.15" r="4" fill="#53dfc7"/>
+<circle cx="193" cy="207.25" r="4" fill="#53dfc7"/>
+<circle cx="234" cy="198.68" r="4" fill="#53dfc7"/>
+<circle cx="275" cy="189.47" r="4" fill="#53dfc7"/>
+<circle cx="316" cy="180.67" r="4" fill="#53dfc7"/>
+<circle cx="357" cy="173.25" r="4" fill="#53dfc7"/>
+<circle cx="398" cy="167.93" r="4" fill="#53dfc7"/>
+<circle cx="439" cy="164.97" r="4" fill="#53dfc7"/>
+<circle cx="480" cy="164.01" r="4" fill="#53dfc7"/>
+<circle cx="521" cy="163.93" r="4" fill="#53dfc7"/>
+<circle cx="562" cy="162.92" r="4" fill="#53dfc7"/>
+<circle cx="603" cy="159.16" r="4" fill="#53dfc7"/>
+<circle cx="644" cy="152.00" r="4" fill="#53dfc7"/>
+<circle cx="685" cy="142.32" r="4" fill="#53dfc7"/>
+<circle cx="726" cy="131.84" r="4" fill="#53dfc7"/>
+<circle cx="767" cy="122.27" r="4" fill="#53dfc7"/>
+<circle cx="808" cy="114.87" r="4" fill="#53dfc7"/>
+<circle cx="849" cy="110.25" r="4" fill="#53dfc7"/>
+<circle cx="890" cy="108.26" r="4" fill="#53dfc7"/>
+</g></svg>

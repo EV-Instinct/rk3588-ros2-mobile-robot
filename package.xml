@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>instinct_mapping</name>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <description>Laser scan conditioning and experimental odometry for a dual-OS rover.</description>
   <maintainer email="187590384+EV-Instinct@users.noreply.github.com">EV-Instinct</maintainer>
   <license>All rights reserved</license>
@@ -10,7 +10,8 @@
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
-  <depend>tf2_ros</depend>
-  <exec_depend>slam_toolbox</exec_depend>
+  <depend>diagnostic_msgs</depend>
+  <exec_depend>launch_ros</exec_depend>
+  <test_depend>rclpy</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

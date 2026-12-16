@@ -1,3 +1,5 @@
+#include "instinct/timing.hpp"
+#include <stdexcept>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -29,7 +31,11 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
     declare_parameter<double>("max_range", 8.0);
     declare_parameter<double>("speckle_jump_threshold", 0.18);
     declare_parameter<double>("shadow_angle_deg", 82.0);
-    declare_parameter<bool>("enable_deskew", true);
+    declare_parameter<bool>("enable_deskew", false);
+    declare_parameter<std::string>("stamp_reference", "first");
+    const auto ref = get_parameter("stamp_reference").as_string();
+    if (ref != "first" && ref != "last") throw std::invalid_argument("stamp_reference");
+    last_ray_ = ref == "last";
 
     const std::string in_topic = get_parameter("input_scan_topic").as_string();
     const std::string out_topic = get_parameter("output_scan_topic").as_string();
@@ -60,20 +66,42 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
  private:
   void on_imu(const sensor_msgs::msg::Imu::SharedPtr msg) {
     const double wz = msg->angular_velocity.z;
-    if (!std::isfinite(wz)) {
+    if (msg->header.stamp.sec < 0 || !std::isfinite(wz) || msg->angular_velocity_covariance[0] < 0) {
+      std::lock_guard<std::mutex> lk(imu_mtx_);
+      imu_stamp_ = 0;
       return;
     }
     std::lock_guard<std::mutex> lk(imu_mtx_);
+    imu_stamp_ = rclcpp::Time(msg->header.stamp).nanoseconds();
     imu_wz_ = wz;
     imu_mono_ = mono_now();
   }
 
   void on_scan(const sensor_msgs::msg::LaserScan::SharedPtr msg) {
     const size_t n = msg->ranges.size();
-    if (n < 5 || std::abs(msg->angle_increment) < 1e-6) {
+    if (n < 5 || !std::isfinite(msg->angle_min) || !std::isfinite(msg->angle_max) ||
+        !std::isfinite(msg->angle_increment) || !std::isfinite(msg->range_min) ||
+        !std::isfinite(msg->range_max) || msg->range_max <= msg->range_min ||
+        std::min(msg->range_max, max_range_) <= std::max(msg->range_min, min_range_) ||
+        std::abs(msg->angle_min + (n-1)*double(msg->angle_increment) - msg->angle_max) >
+            std::abs(msg->angle_increment)*1.1 ||
+        std::abs(msg->angle_min)>32 || std::abs(msg->angle_max)>32 ||
+        msg->header.stamp.sec < 0 || std::abs(msg->angle_increment) < 1e-6) {
       return;
     }
 
+    const auto stamp = rclcpp::Time(msg->header.stamp).nanoseconds();
+    double wz;
+    bool rotate;
+    {
+      std::lock_guard<std::mutex> lk(imu_mtx_);
+      wz = imu_wz_;
+      rotate = enable_deskew_ && instinct::usable_rate(stamp, imu_stamp_, wz, mono_now()-imu_mono_);
+    }
+    const auto timing = instinct::plan(stamp, last_ray_, n, msg->time_increment, rotate);
+    if (!timing) return;
+    const bool apply_deskew = timing->deskew;
+    const double scan_dur = timing->span;
     if (!has_canonical_) {
       canonical_n_ = n;
       canonical_angle_min_ = msg->angle_min;
@@ -83,6 +111,12 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "Locked canonical scan grid: N=%zu, inc=%.6f rad",
                   canonical_n_, canonical_angle_inc_);
     }
+
+    const bool same_grid = n == canonical_n_ &&
+        std::abs(msg->angle_min - canonical_angle_min_) < 1e-5 &&
+        std::abs(msg->angle_increment - canonical_angle_inc_) < 1e-6;
+    // Do not publish per-beam times on a grid with different original beam indices.
+    if (!apply_deskew && !same_grid) return;
 
     const float qnan = std::numeric_limits<float>::quiet_NaN();
     const float r_min = std::max(msg->range_min, min_range_);
@@ -96,6 +130,8 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
       }
     }
 
+    const bool circular = std::abs(n * double(msg->angle_increment) - 2*M_PI) < 1.5*std::abs(msg->angle_increment) ||
+                          std::abs(n * double(msg->angle_increment) + 2*M_PI) < 1.5*std::abs(msg->angle_increment);
     // 1. Remove 1-beam and 2-beam isolated speckles
     std::vector<bool> drop(n, false);
     auto is_jump = [&](size_t a, size_t b) -> bool {
@@ -109,13 +145,14 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
       if (!std::isfinite(clean[i])) {
         continue;
       }
+      if (!circular && (i == 0 || i + 1 == n)) continue;
       const size_t prev = (i == 0) ? (n - 1) : (i - 1);
       const size_t next = (i + 1) % n;
       if (is_jump(i, prev) && is_jump(i, next)) {
         drop[i] = true;
         continue;
       }
-      if (i + 1 < n && std::isfinite(clean[i + 1]) && !is_jump(i, i + 1)) {
+      if ((circular || i+2<n) && i + 1 < n && std::isfinite(clean[i + 1]) && !is_jump(i, i + 1)) {
         const size_t next2 = (i + 2) % n;
         if (is_jump(i, prev) && is_jump(i + 1, next2)) {
           drop[i] = true;
@@ -160,26 +197,12 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
       }
     }
 
-    // 3. IMU rotational deskew + canonical fixed-size resampling (eliminates slam_toolbox beam count drops)
-    double wz = 0.0;
-    bool imu_fresh = false;
-    {
-      std::lock_guard<std::mutex> lk(imu_mtx_);
-      imu_fresh = (imu_mono_ > 0.0) && ((mono_now() - imu_mono_) < 0.25);
-      wz = imu_wz_;
-    }
-
-    const bool apply_deskew = enable_deskew_ && imu_fresh && std::abs(wz) > 0.03;
-    const double scan_dur = (msg->scan_time > 0.005f && msg->scan_time < 1.0f)
-                                ? static_cast<double>(msg->scan_time)
-                                : 0.10;
-    const double span = static_cast<double>(canonical_n_ - 1) * static_cast<double>(canonical_angle_inc_);
-    const bool full_circle = std::abs(span) > (1.85 * M_PI);
+    // 3. IMU rotational deskew + canonical fixed-size resampling
+    const bool full_circle = std::abs(canonical_n_*std::abs(double(canonical_angle_inc_)) - 2*M_PI) <
+                             1.5*std::abs(canonical_angle_inc_);
 
     std::vector<float> final_ranges;
-    if (!apply_deskew && n == canonical_n_ &&
-        std::abs(msg->angle_min - canonical_angle_min_) < 1e-5 &&
-        std::abs(msg->angle_increment - canonical_angle_inc_) < 1e-6) {
+    if (!apply_deskew) {
       final_ranges = std::move(clean);
     } else {
       final_ranges.assign(canonical_n_, qnan);
@@ -189,10 +212,7 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
           continue;
         }
         double angle = static_cast<double>(msg->angle_min) + static_cast<double>(i) * d_theta;
-        if (apply_deskew) {
-          const double frac = static_cast<double>(i) / static_cast<double>(n - 1);
-          angle += wz * (frac - 0.5) * scan_dur;
-        }
+        angle += instinct::angle_offset(i, n, wz, scan_dur);
         long target_idx = std::lround(
             (angle - static_cast<double>(canonical_angle_min_)) /
             static_cast<double>(canonical_angle_inc_));
@@ -211,31 +231,11 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
 
     sensor_msgs::msg::LaserScan out;
     out.header = msg->header;
-    // ---------------------------------------------------------------------
-    // Step2 修复：把输出时间戳归到「扫描中点」
-    //
-    // 原因 1（语义正确性）：
-    //   上面的 deskew 已把每一束按 (frac - 0.5) * wz * scan_dur 补偿到扫描中点，
-    //   但帧时间戳仍沿用扫描起始时刻，位姿补偿与时间基准不自洽。
-    //
-    // 原因 2（修复 slam_toolbox 丢帧）：
-    //   实测 scan 到达瞬间，其 stamp 常比最新 odom->base_footprint TF 新 2~20ms，
-    //   slam_toolbox 的 tf2 MessageFilter 查询 odom->laser 时判为
-    //   "extrapolation into the future" 并丢弃整帧，导致 /map 永不产出。
-    //   把 stamp 前移半个扫描周期（10Hz 时 50ms）后，scan 稳定落在 TF 已覆盖区间。
-    //
-    // 影响：单线 10Hz 雷达，半周期 50ms；建图速度 0.1m/s 时对应位移 5mm，可忽略。
-    // ---------------------------------------------------------------------
-    if (std::isfinite(scan_dur) && scan_dur > 0.005 && scan_dur < 1.0) {
-      const rclcpp::Time t_in(msg->header.stamp);
-      out.header.stamp =
-          (t_in - rclcpp::Duration::from_seconds(scan_dur * 0.5))
-              .operator builtin_interfaces::msg::Time();
-    }
+    out.header.stamp = rclcpp::Time(timing->output_stamp);
     out.angle_min = canonical_angle_min_;
     out.angle_max = canonical_angle_max_;
     out.angle_increment = canonical_angle_inc_;
-    out.time_increment = msg->time_increment;
+    out.time_increment = apply_deskew ? 0.0f : msg->time_increment;
     out.scan_time = msg->scan_time;
     out.range_min = r_min;
     out.range_max = r_max;
@@ -247,7 +247,7 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
   float max_range_{8.0f};
   float speckle_jump_{0.18f};
   double min_perp_rad_{8.0 * M_PI / 180.0};
-  bool enable_deskew_{true};
+  bool enable_deskew_{false};
 
   bool has_canonical_{false};
   size_t canonical_n_{0};
@@ -256,6 +256,8 @@ class LaserScanCleanerCppNode : public rclcpp::Node {
   float canonical_angle_inc_{0.0f};
 
   std::mutex imu_mtx_;
+  instinct::Ns imu_stamp_{0};
+  bool last_ray_{false};
   double imu_wz_{0.0};
   double imu_mono_{-1.0};
 
