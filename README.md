@@ -1,37 +1,26 @@
-![RK3588 Rover](assets/header.svg)
-
 # RK3588 双系统移动机器人
 
-[![Foxy offline checks](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml/badge.svg)](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml)　[English](README_EN.md) · [建图排障](docs/slam.md) · [实验数据](docs/bench.md) · [系统集成](docs/integration.md) · [上位机](https://github.com/EV-Instinct/instinct-robotics-console)
+我在厂商提供的 Linux 与 RT-Thread 双系统底盘上，负责通信适配、传感器联调、建图排障和地图管理。
 
-**[打开交互项目页 ↗](https://ev-instinct.github.io/instinct-robotics-console/robot/)**　·　[厂商能力与个人改动](docs/evolution.md)　·　[逐文件差异](https://ev-instinct.github.io/instinct-robotics-console/robot/#diff)
+**[打开实测页面 ↗](https://ev-instinct.github.io/instinct-robotics-console/robot/)**　·　[64 条功能改进](docs/evolution.md)　·　[系统架构](docs/integration.md)　·　[English](README_EN.md)
 
-| 我做的工作 | 验证结果 | 证据 |
+| 遇到的问题 | 我的判断与改法 | 验证结果 |
 |---|---|---|
-| SLAM 搜索网格与 C++ 扫描时序 | 静止地图 288 × 248 格，扫描 10.0 Hz，地图约 0.7 Hz | [两次排障](docs/slam.md) |
-| 遥控与反馈分路观测 | 架空 15 组输入与护栏采样，能逐点核对指令 | [交互曲线](https://ev-instinct.github.io/instinct-robotics-console/robot/#lab) |
-| 导航前视与判停边界 | 恒速模型下 0.144 m 前视小于 0.311 m 判停包络 | [离线推算与限制](docs/evolution.md#导航) |
-| 控制台雷达渲染 | 两段静止录像共 1,343 帧，区域阈值异常 0 帧 | [逐帧统计](https://ev-instinct.github.io/instinct-robotics-console/robot/frames.csv) |
+| [雷达有数据，地图却是空的](https://ev-instinct.github.io/instinct-robotics-console/robot/#R13) | 扫描比坐标变换快了 2～20 ms。我修正搜索网格，再把扫描时间前移半个周期。 | 实车恢复出图，静态地图 **288 × 248 格** |
+| [地图保存了，却无法续建](https://ev-instinct.github.io/instinct-robotics-console/robot/#R50) | 文件齐全仍可能缺少位姿约束。我把保存和加载拆成两次检查。 | **4 份文件**逐一校验，无约束样图被拦截，含 **40 条约束**的旧图加载成功 |
+| [车没动，墙面却在闪](https://ev-instinct.github.io/instinct-robotics-console/robot/#R61) | 整屏重绘会放大采样抖动。我改用 SVG 分层绘制，静止时匹配邻近点。 | 两段静止录屏共 **1,343 帧**，**0 帧**触发画面异常阈值 |
+| [界面有位姿，底盘有反馈吗？](https://ev-instinct.github.io/instinct-robotics-console/robot/#R45) | 我把融合估计和轮速反馈分开显示，同时核对 5 路话题。 | **12 秒**内融合里程计 **360 帧**，原始里程计 **0 帧** |
+| [规划能走，控制层却判停](https://ev-instinct.github.io/instinct-robotics-console/robot/#R25) | 我对比规划前视和判停范围，将候选前视时间从 1.2 调至 3 秒。 | 0.12 m/s 恒速模型中，前视由 **0.144 m** 增至 **0.360 m**，覆盖 **0.311 m** 判停范围 |
 
-64 条记录按实测、离线、源码与复核中分类。厂商平台、Nav2 和第三方 RF2O 分别标明来源。公开 C++ 包是离线复现实验，历史现场结果来自原车工程。
+[建图排障过程](docs/slam.md) · [离线轨迹实验](docs/bench.md) · [控制台源码](https://github.com/EV-Instinct/instinct-robotics-console)
 
-激光雷达约每秒发出 10 帧扫描，建图进程却在注册传感器后退出。第一次修正搜索网格后，进程恢复运行，地图仍未出现。第二轮检查扫描时间和 TF 覆盖范围，才在静止实车上看到了地图。
+![实车静态建图](assets/mapping.png)
 
-![V3.1 静态建图界面](assets/mapping.png)
-
-*2026 年 12 月实车联调截图。橙色为局部环境边界，灰色区域尚未观测。图中机器人处于软件急停锁定状态。*
-
-## 三条可以复核的技术线索
-
-| 问题 | 处理 | 证据 |
-|---|---|---|
-| 首帧异常，节点恢复后仍无图 | 检查 Karto 网格奇偶性、扫描时间与 TF 覆盖范围 | [历史静态复测](docs/slam.md)中地图恢复到约 0.7 Hz |
-| 同一帧的采样跨度与扫描周期不同 | 使用逐束时间，显式指定首束或末束时间基准 | [C++ 时间模型](include/instinct/timing.hpp) · [扫描清洗](src/laser_scan_cleaner_cpp.cpp) |
-| 原始里程计缺失，融合话题仍在更新 | 将雷达位姿与 IMU 航向按时间配对，独立发布来源与过期状态 | [配对算法](include/instinct/pairing.hpp) · [ROS 节点](src/instinct_odom_fusion_cpp.cpp) |
-
-**项目分工**　厂商平台提供 RK3588 虚拟化环境和 RT-Thread 底盘固件。我的工作覆盖双系统接口适配、传感器和 TF 联调、C++ 数据处理、建图排障及地图管理。公开包 v0.2 提供独立的离线验证环境，历史车端与本包的实现差异见[版本对照](docs/integration.md)。
+以下公开代码用于离线复现扫描时序与传感器配对。上表实车记录来自完整车端工程。
 
 ## 复现实验
+
+
 
 在克隆后的仓库根目录运行下列命令。首次运行需要下载官方镜像。容器运行时没有外部网络，源码只读挂载，不依赖底盘、雷达、模型或私有配置。
 
