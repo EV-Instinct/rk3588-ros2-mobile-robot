@@ -1,26 +1,39 @@
+[![RK3588 Mobile Robot · 合成轨迹与位置误差](assets/header.svg)](https://ev-instinct.github.io/instinct-robotics-console/robot/)
+
 # RK3588 双系统移动机器人
 
-我在厂商提供的 Linux 与 RT-Thread 双系统底盘上，负责通信适配、传感器联调、建图排障和地图管理。
+[![Foxy offline checks](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml/badge.svg)](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml)　[项目展示](https://ev-instinct.github.io/instinct-robotics-console/robot/)　·　[系统架构](docs/integration.md)　·　[功能对照](docs/evolution.md)　·　[English](README_EN.md)
 
-**[打开实测页面 ↗](https://ev-instinct.github.io/instinct-robotics-console/robot/)**　·　[64 条功能改进](docs/evolution.md)　·　[系统架构](docs/integration.md)　·　[English](README_EN.md)
+厂商提供 RK3588 虚拟化平台、底盘固件和传感器驱动。我在 Linux 应用层完成 micro-ROS 接口适配、激光与 IMU 数据处理、静态建图调试和地图管理，并开发了配套的 [Windows 控制台](https://github.com/EV-Instinct/instinct-robotics-console)。
 
-| 遇到的问题 | 我的判断与改法 | 验证结果 |
+## 从首帧异常到稳定出图
+
+**第一处故障发生在扫描匹配。** Karto 的局部搜索窗口只有 45 个区间，网格没有中心采样点。我把窗口从 0.45 m 调到 0.50 m，同时修正回环步长。进程不再退出，地图仍为空。
+
+**第二处故障发生在时间对齐。** 扫描时间领先最新里程计变换约 2–20 ms。我在当时的驱动环境中把时间基准前移半个周期，恢复了静态地图输出。公开版区分首束和末束时间戳，避免把这个偏移直接套到其他雷达。[排障过程与驱动假设](docs/slam.md)
+
+| 过滤扫描 | 静态地图 | 栅格分辨率 | 地图尺寸 |
+|---|---|---|---|
+| 10.0 Hz | 约 0.7 Hz | 0.03 m | 288 × 248 格 |
+
+[![桌面端实车静态建图截图](assets/mapping.png)](https://ev-instinct.github.io/instinct-robotics-console/robot/#R13)
+
+## 其他改进
+
+| 模块 | 关键改动 | 验证范围 |
 |---|---|---|
-| [雷达有数据，地图却是空的](https://ev-instinct.github.io/instinct-robotics-console/robot/#R13) | 扫描比坐标变换快了 2～20 ms。我修正搜索网格，再把扫描时间前移半个周期。 | 实车恢复出图，静态地图 **288 × 248 格** |
-| [地图保存了，却无法续建](https://ev-instinct.github.io/instinct-robotics-console/robot/#R50) | 文件齐全仍可能缺少位姿约束。我把保存和加载拆成两次检查。 | **4 份文件**逐一校验，无约束样图被拦截，含 **40 条约束**的旧图加载成功 |
-| [车没动，墙面却在闪](https://ev-instinct.github.io/instinct-robotics-console/robot/#R61) | 整屏重绘会放大采样抖动。我改用 SVG 分层绘制，静止时匹配邻近点。 | 两段静止录屏共 **1,343 帧**，**0 帧**触发画面异常阈值 |
-| [界面有位姿，底盘有反馈吗？](https://ev-instinct.github.io/instinct-robotics-console/robot/#R45) | 我把融合估计和轮速反馈分开显示，同时核对 5 路话题。 | **12 秒**内融合里程计 **360 帧**，原始里程计 **0 帧** |
-| [规划能走，控制层却判停](https://ev-instinct.github.io/instinct-robotics-console/robot/#R25) | 我对比规划前视和判停范围，将候选前视时间从 1.2 调至 3 秒。 | 0.12 m/s 恒速模型中，前视由 **0.144 m** 增至 **0.360 m**，覆盖 **0.311 m** 判停范围 |
+| [续建管理](https://ev-instinct.github.io/instinct-robotics-console/robot/#R50) | 校验 4 份文件，再检查位姿约束 | 无约束样图被拦截，含 40 条约束的旧图成功加载 |
+| [里程计诊断](https://ev-instinct.github.io/instinct-robotics-console/robot/#R45) | 独立采集 5 路话题 | 12 秒内融合 360 帧、原始 0 帧，定位到底盘反馈缺失 |
+| [导航规划](https://ev-instinct.github.io/instinct-robotics-console/robot/#R25) | 比较局部规划前视与判停范围 | 恒速模型下，候选前视从 0.144 m 增至 0.360 m。仅离线推算 |
 
-[建图排障过程](docs/slam.md) · [离线轨迹实验](docs/bench.md) · [控制台源码](https://github.com/EV-Instinct/instinct-robotics-console)
+## 代码入口
 
-![实车静态建图](assets/mapping.png)
+- [激光时间基准](include/instinct/timing.hpp) · [IMU 与雷达配对](include/instinct/pairing.hpp) · [边界测试](tests/core_checks.cpp)
+- [合成轨迹实验](tests/trajectory.cpp) · [ROS 话题测试](tests/ros_smoke.py) · [地图与录包检查](tools/audit.py)
 
-以下公开代码用于离线复现扫描时序与传感器配对。上表实车记录来自完整车端工程。
+公开包用于离线复现扫描时序和传感器配对。实车记录来自原有车端工程。
 
 ## 复现实验
-
-
 
 在克隆后的仓库根目录运行下列命令。首次运行需要下载官方镜像。容器运行时没有外部网络，源码只读挂载，不依赖底盘、雷达、模型或私有配置。
 
