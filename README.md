@@ -4,6 +4,17 @@
 
 [![Foxy offline checks](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml/badge.svg)](https://github.com/EV-Instinct/rk3588-ros2-mobile-robot/actions/workflows/foxy.yml)　[English](README_EN.md) · [建图排障](docs/slam.md) · [实验数据](docs/bench.md) · [系统集成](docs/integration.md) · [上位机](https://github.com/EV-Instinct/instinct-robotics-console)
 
+**[打开交互项目页 ↗](https://ev-instinct.github.io/instinct-robotics-console/robot/)**　·　[厂商能力与个人改动](docs/evolution.md)　·　[逐文件差异](https://ev-instinct.github.io/instinct-robotics-console/robot/#diff)
+
+| 我做的工作 | 验证结果 | 证据 |
+|---|---|---|
+| SLAM 搜索网格与 C++ 扫描时序 | 静止地图 288 × 248 格，扫描 10.0 Hz，地图约 0.7 Hz | [两次排障](docs/slam.md) |
+| 遥控与反馈分路观测 | 架空 15 组输入与护栏采样，能逐点核对指令 | [交互曲线](https://ev-instinct.github.io/instinct-robotics-console/robot/#lab) |
+| 导航前视与判停边界 | 恒速模型下 0.144 m 前视小于 0.311 m 判停包络 | [离线推算与限制](docs/evolution.md#导航) |
+| 控制台雷达渲染 | 两段静止录像共 1,343 帧，区域阈值异常 0 帧 | [逐帧统计](https://ev-instinct.github.io/instinct-robotics-console/robot/frames.csv) |
+
+56 条记录按实测、离线、源码与复核中分类。厂商平台、Nav2 和第三方 RF2O 分别标明来源。公开 C++ 包是离线复现实验，历史现场结果来自原车工程。
+
 激光雷达约每秒发出 10 帧扫描，建图进程却在注册传感器后退出。第一次修正搜索网格后，进程恢复运行，地图仍未出现。第二轮检查扫描时间和 TF 覆盖范围，才在静止实车上看到了地图。
 
 ![V3.1 静态建图界面](assets/mapping.png)

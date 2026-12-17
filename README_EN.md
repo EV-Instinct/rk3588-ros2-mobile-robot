@@ -1,5 +1,7 @@
 # RK3588 mobile robot · ROS 2 Foxy
 
+[Interactive engineering log (Chinese)](https://ev-instinct.github.io/instinct-robotics-console/robot/) · [Baseline and evidence matrix](docs/evolution.md)
+
 [中文](README.md) · [C++ pairing](include/instinct/pairing.hpp) · [Laser timing](include/instinct/timing.hpp) · [Experiment CSV](docs/trajectory.csv)
 
 The vendor platform runs Linux and RT-Thread on one RK3588. My integration work covers the micro-ROS link, sensor timing, static SLAM recovery, map storage and desktop diagnostics. The historical stationary test produced a map at approximately 0.7 Hz. It did not measure navigation accuracy.
